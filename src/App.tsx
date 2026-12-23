@@ -1,5 +1,8 @@
 import { useEffect } from "react";
 import { MotionConfig } from "framer-motion";
+import { LiveSiteProvider, useLiveSite } from "./context/LiveSiteContext";
+import { AnnouncementBanner } from "./components/AnnouncementBanner";
+import { CartOrderDrawer } from "./components/CartOrderDrawer";
 import { Navbar } from "./components/Navbar";
 import { Hero } from "./components/Hero";
 import { AboutSection } from "./components/AboutSection";
@@ -9,12 +12,15 @@ import { TestimonialsSection } from "./components/TestimonialsSection";
 import { InstagramStrip } from "./components/InstagramStrip";
 import { ContactSection } from "./components/ContactSection";
 import { Footer } from "./components/Footer";
-import { siteData } from "./data/siteData";
 
-export default function App() {
+function StorefrontShell() {
+  const { siteData, live } = useLiveSite();
+
   useEffect(() => {
-    document.title = `${siteData.brand.name} — ${siteData.brand.tagline}`;
-  }, []);
+    if (!live?.seo?.title) {
+      document.title = `${siteData.brand.name} — ${siteData.brand.tagline}`;
+    }
+  }, [live?.seo?.title, siteData.brand.name, siteData.brand.tagline]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -26,6 +32,7 @@ export default function App() {
           Skip to content
         </a>
 
+        <AnnouncementBanner />
         <Navbar />
 
         <main id="main-content">
@@ -39,7 +46,16 @@ export default function App() {
         </main>
 
         <Footer />
+        <CartOrderDrawer />
       </div>
     </MotionConfig>
+  );
+}
+
+export default function App() {
+  return (
+    <LiveSiteProvider>
+      <StorefrontShell />
+    </LiveSiteProvider>
   );
 }

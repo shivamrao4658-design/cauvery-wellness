@@ -1,9 +1,10 @@
 import { type TouchEvent, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { siteData } from "../data/siteData";
+import { useLiveSite } from "../context/LiveSiteContext";
 import { CALM_EASE, MORPH_SPRING, Reveal } from "./MotionPrimitives";
 
 export function TestimonialsSection() {
+  const { siteData } = useLiveSite();
   const { testimonials } = siteData;
   const [[activeIndex, direction], setSlide] = useState<[number, number]>([0, 1]);
   const touchStartX = useRef<number | null>(null);
@@ -11,7 +12,8 @@ export function TestimonialsSection() {
 
   if (total === 0) return null;
 
-  const activeItem = testimonials.items[activeIndex];
+  const safeIndex = activeIndex >= total ? 0 : activeIndex;
+  const activeItem = testimonials.items[safeIndex];
 
   const goPrev = () => {
     setSlide(([prev]) => [prev === 0 ? total - 1 : prev - 1, -1]);
@@ -163,7 +165,7 @@ export function TestimonialsSection() {
             aria-label="Choose review"
           >
             {testimonials.items.map((item, index) => {
-              const isActive = index === activeIndex;
+              const isActive = index === safeIndex;
               return (
                 <button
                   key={item.id}
@@ -192,7 +194,7 @@ export function TestimonialsSection() {
           </div>
 
           <p className="text-xs font-medium tracking-wider text-stone-600">
-            {String(activeIndex + 1).padStart(2, "0")} /{" "}
+            {String(safeIndex + 1).padStart(2, "0")} /{" "}
             {String(total).padStart(2, "0")}
           </p>
         </div>

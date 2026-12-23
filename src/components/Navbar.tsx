@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { siteData } from "../data/siteData";
+import { useLiveSite } from "../context/LiveSiteContext";
 import { CALM_EASE } from "./MotionPrimitives";
 
 export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
+  const { siteData, cartCount, setCartOpen, isLive } = useLiveSite();
   const { brand, navigation } = siteData;
 
   useEffect(() => {
@@ -88,8 +89,28 @@ export function Navbar() {
             ))}
           </nav>
 
-          {/* Desktop CTA + Mobile Trigger */}
-          <div className="flex items-center gap-3">
+          {/* Desktop CTA + Order Bag + Mobile Trigger */}
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {(isLive || cartCount > 0) && (
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                aria-label={`Open order bag (${cartCount} items)`}
+                className="relative inline-flex h-10 items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 text-sm font-medium text-stone-800 transition-all duration-200 hover:border-emerald-900 hover:text-emerald-950 active:scale-95"
+              >
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+                  <path d="M3 6h18" />
+                  <path d="M16 10a4 4 0 0 1-8 0" />
+                </svg>
+                <span className="hidden sm:inline">Order</span>
+                {cartCount > 0 && (
+                  <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-emerald-950 px-1.5 text-[11px] font-semibold text-stone-50">
+                    {cartCount}
+                  </span>
+                )}
+              </button>
+            )}
             <a
               href={navigation.cta.href}
               className="hidden rounded-full bg-emerald-950 px-5 py-2.5 text-sm font-medium text-stone-50 transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-900 active:translate-y-0 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-800 focus-visible:ring-offset-2 md:inline-flex"

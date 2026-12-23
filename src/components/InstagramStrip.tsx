@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { siteData } from "../data/siteData";
+import { useLiveSite } from "../context/LiveSiteContext";
 import {
   Reveal,
   VIEWPORT_ONCE,
@@ -8,6 +8,7 @@ import {
 } from "./MotionPrimitives";
 
 export function InstagramStrip() {
+  const { siteData } = useLiveSite();
   const { instagram, contactMeta } = siteData;
 
   return (

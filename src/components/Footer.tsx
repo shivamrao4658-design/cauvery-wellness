@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { siteData, type SocialLink } from "../data/siteData";
+import { type SocialLink } from "../data/siteData";
+import { useLiveSite } from "../context/LiveSiteContext";
 import { CALM_EASE, Reveal } from "./MotionPrimitives";
 
 function SocialIcon({ platform }: { platform: SocialLink["platform"] }) {
@@ -58,6 +59,7 @@ function SocialIcon({ platform }: { platform: SocialLink["platform"] }) {
 }
 
 export function Footer() {
+  const { siteData } = useLiveSite();
   const { brand, footer } = siteData;
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");

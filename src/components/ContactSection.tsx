@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { siteData } from "../data/siteData";
+import { useLiveSite } from "../context/LiveSiteContext";
+import { submitInquiryToApi } from "../lib/liveSiteSync";
 import { CALM_EASE, Reveal } from "./MotionPrimitives";
 
 interface FormState {
@@ -25,6 +26,7 @@ function buildWhatsAppUrl(phoneNumber: string, text: string) {
 }
 
 export function ContactSection() {
+  const { siteData, isLive } = useLiveSite();
   const { contact, contactMeta, offerings } = siteData;
 
   const offeringOptions = [
@@ -40,6 +42,7 @@ export function ContactSection() {
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [submittedData, setSubmittedData] = useState<FormState | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const updateField = (field: keyof FormState, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -71,7 +74,7 @@ export function ContactSection() {
     return nextErrors;
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const validationErrors = validate();
 
@@ -81,6 +84,25 @@ export function ContactSection() {
     }
 
     setErrors({});
+    setSubmitting(true);
+    const trimmedContact = form.contact.trim();
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedContact);
+
+    if (isLive) {
+      try {
+        await submitInquiryToApi({
+          name: form.name.trim(),
+          email: isEmail ? trimmedContact : "",
+          phone: isEmail ? "" : trimmedContact,
+          topic: form.offering,
+          message: form.message.trim(),
+        });
+      } catch {
+        // Keep confirmation + WhatsApp copy working even if backend is temporarily unreachable
+      }
+    }
+
+    setSubmitting(false);
     setSubmittedData({ ...form });
   };
 
@@ -308,7 +330,7 @@ export function ContactSection() {
                   >
                     <div>
                       <h3 className="font-serif text-2xl font-normal text-stone-900">
-                        Send an Inquiry
+                        {siteData.inquiryHeading || "Send an Inquiry"}
                       </h3>
                       <p className="mt-1 text-sm text-stone-600">
                         Share what you are looking for and we will get back with
@@ -446,9 +468,10 @@ export function ContactSection() {
 
                     <button
                       type="submit"
-                      className="inline-flex w-full items-center justify-center rounded-full bg-emerald-950 px-7 py-3.5 text-sm font-medium text-stone-50 transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-900 hover:shadow-md active:translate-y-0 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-800 focus-visible:ring-offset-2 sm:w-auto"
+                      disabled={submitting}
+                      className="inline-flex w-full items-center justify-center rounded-full bg-emerald-950 px-7 py-3.5 text-sm font-medium text-stone-50 transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-900 hover:shadow-md active:translate-y-0 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-800 focus-visible:ring-offset-2 disabled:opacity-60 sm:w-auto"
                     >
-                      Submit Inquiry
+                      {submitting ? "Sending..." : "Submit Inquiry"}
                     </button>
                   </motion.form>
                 )}

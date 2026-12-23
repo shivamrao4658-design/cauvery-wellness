@@ -1,5 +1,5 @@
 import { motion, type Variants } from "framer-motion";
-import { siteData } from "../data/siteData";
+import { useLiveSite } from "../context/LiveSiteContext";
 import { CALM_EASE } from "./MotionPrimitives";
 
 const heroContainer: Variants = {
@@ -25,6 +25,7 @@ const heroItem: Variants = {
 };
 
 export function Hero() {
+  const { siteData } = useLiveSite();
   const { hero } = siteData;
 
   return (

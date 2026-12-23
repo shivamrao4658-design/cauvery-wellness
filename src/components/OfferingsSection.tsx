@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { siteData, type OfferingItem } from "../data/siteData";
+import { useLiveSite } from "../context/LiveSiteContext";
+import type { LiveOfferingItem } from "../lib/liveSiteSync";
 import { CALM_EASE, MORPH_SPRING, Reveal } from "./MotionPrimitives";
 
 function buildWhatsAppUrl(phoneNumber: string, message: string) {
@@ -9,9 +10,10 @@ function buildWhatsAppUrl(phoneNumber: string, message: string) {
 }
 
 export function OfferingsSection() {
+  const { siteData, settings, addToCart } = useLiveSite();
   const { offerings, contactMeta } = siteData;
   const [activeCategory, setActiveCategory] = useState<string>("All");
-  const [selectedItem, setSelectedItem] = useState<OfferingItem | null>(null);
+  const [selectedItem, setSelectedItem] = useState<LiveOfferingItem | null>(null);
 
   const categories = useMemo(() => {
     const unique = Array.from(
@@ -133,6 +135,11 @@ export function OfferingsSection() {
                     <span className="absolute left-4 top-4 rounded-full bg-stone-50/90 px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-emerald-950 backdrop-blur-sm">
                       {item.category}
                     </span>
+                    {item.liveProduct && !item.liveProduct.available && (
+                      <span className="absolute right-4 top-4 rounded-full bg-red-700 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm">
+                        Out of Stock
+                      </span>
+                    )}
                   </div>
 
                   {/* Card Body */}
@@ -161,7 +168,11 @@ export function OfferingsSection() {
                     </div>
 
                     <div className="mt-6 flex items-center justify-between border-t border-stone-200/80 pt-4 text-sm font-medium text-emerald-950">
-                      <span>View details</span>
+                      <span>
+                        {item.liveProduct && !item.liveProduct.available
+                          ? "Currently out of stock"
+                          : "View details"}
+                      </span>
                       <span
                         aria-hidden="true"
                         className="transition-transform duration-300 ease-out group-hover:translate-x-1.5"
@@ -299,6 +310,26 @@ export function OfferingsSection() {
               {/* Sticky Footer */}
               <div className="border-t border-stone-200 bg-white px-6 py-4">
                 <div className="flex flex-col gap-3 sm:flex-row">
+                  {selectedItem.liveProduct && selectedItem.liveProduct.price_paise > 0 ? (
+                    <button
+                      type="button"
+                      disabled={!selectedItem.liveProduct.available || Boolean(settings?.pauseOrders)}
+                      onClick={() => {
+                        if (selectedItem.liveProduct) {
+                          addToCart(selectedItem.liveProduct);
+                          setSelectedItem(null);
+                        }
+                      }}
+                      className="inline-flex flex-1 items-center justify-center rounded-full bg-emerald-950 px-5 py-3 text-sm font-medium text-stone-50 transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-900 active:translate-y-0 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-600 disabled:hover:translate-y-0"
+                    >
+                      {!selectedItem.liveProduct.available
+                        ? "Out of Stock"
+                        : settings?.pauseOrders
+                          ? "Orders Paused"
+                          : "Add to Order"}
+                    </button>
+                  ) : null}
+
                   <a
                     href={buildWhatsAppUrl(
                       contactMeta.whatsappNumber,
@@ -307,17 +338,13 @@ export function OfferingsSection() {
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex flex-1 items-center justify-center rounded-full bg-emerald-950 px-5 py-3 text-sm font-medium text-stone-50 transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-900 active:translate-y-0 active:scale-[0.98]"
+                    className={`inline-flex items-center justify-center rounded-full px-5 py-3 text-sm font-medium transition-all duration-200 active:scale-[0.98] ${
+                      selectedItem.liveProduct && selectedItem.liveProduct.price_paise > 0
+                        ? "border border-stone-300 bg-stone-50 text-stone-800 hover:bg-stone-100"
+                        : "flex-1 bg-emerald-950 text-stone-50 hover:-translate-y-0.5 hover:bg-emerald-900"
+                    }`}
                   >
-                    {selectedItem.ctaLabel ?? "Message on WhatsApp"}
-                  </a>
-
-                  <a
-                    href={contactMeta.bookingHref}
-                    onClick={() => setSelectedItem(null)}
-                    className="inline-flex items-center justify-center rounded-full border border-stone-300 bg-stone-50 px-5 py-3 text-sm font-medium text-stone-800 transition-all duration-200 hover:bg-stone-100 active:scale-[0.98]"
-                  >
-                    Inquire / Book
+                    {selectedItem.ctaLabel ?? "WhatsApp"}
                   </a>
                 </div>
               </div>
