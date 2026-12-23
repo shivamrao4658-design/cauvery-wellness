@@ -1,0 +1,19 @@
+{
+  "updatedAt": "2026-12-23T07:30:00Z",
+  "announcement": {
+    "enabled": false,
+    "text": ""
+  },
+  "products": [
+    {
+      "id": "sample-item-1",
+      "name": "Sample Wellness Product",
+      "category": "Wellness",
+      "price": 499,
+      "inStock": true,
+      "stockQty": 10,
+      "summary": "Short description",
+      "imageUrl": ""
+    }
+  ]
+}
