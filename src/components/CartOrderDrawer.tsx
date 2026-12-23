@@ -1,11 +1,18 @@
 import { useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useLiveSite } from "../context/LiveSiteContext";
-import { submitOrderToApi } from "../lib/liveSiteSync";
+import { buildWhatsAppUrl } from "../lib/liveSiteSync";
 import { CALM_EASE } from "./MotionPrimitives";
 
+function formatMoney(symbol: string, paise: number): string {
+  const amount = paise / 100;
+  return `${symbol}${amount.toLocaleString("en-IN", {
+    maximumFractionDigits: paise % 100 === 0 ? 0 : 2,
+  })}`;
+}
+
 export function CartOrderDrawer() {
-  const { cart, cartOpen, setCartOpen, updateCartQty, clearCart, refresh, settings } = useLiveSite();
+  const { cart, cartOpen, setCartOpen, updateCartQty, clearCart, settings, siteData } = useLiveSite();
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -16,14 +23,14 @@ export function CartOrderDrawer() {
   const [pincode, setPincode] = useState("");
   const [notes, setNotes] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"COD" | "UPI">("COD");
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
   const [confirmation, setConfirmation] = useState<{
-    order_code: string;
-    total: number;
-    payment_method: "COD" | "UPI";
-    upi_id?: string;
-    upi_instructions?: string;
+    orderRef: string;
+    totalFormatted: string;
+    paymentMethod: "COD" | "UPI";
+    whatsappUrl: string;
+    summaryText: string;
   } | null>(null);
 
   const symbol = settings?.currencySymbol || "₹";
@@ -32,43 +39,77 @@ export function CartOrderDrawer() {
     Boolean(settings?.freeDeliveryThresholdPaise) && subtotalPaise >= (settings?.freeDeliveryThresholdPaise || 0);
   const deliveryPaise = cart.length === 0 ? 0 : qualifiesFree ? 0 : settings?.deliveryFeePaise || 0;
   const totalPaise = subtotalPaise + deliveryPaise;
+  const deliveryLabel = qualifiesFree
+    ? "Free"
+    : deliveryPaise > 0
+      ? formatMoney(symbol, deliveryPaise)
+      : "Confirmed on WhatsApp";
 
   const closeDrawer = () => {
     setConfirmation(null);
+    setCopied(false);
+    setError("");
     setCartOpen(false);
   };
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError("");
-    setSubmitting(true);
-    try {
-      const res = await submitOrderToApi({
-        customer_name: name,
-        customer_email: email,
-        customer_phone: phone,
-        shipping_address: address,
-        city,
-        state: stateName,
-        pincode,
-        payment_method: paymentMethod,
-        customer_notes: notes,
-        items: cart.map((c) => ({ product_id: c.product.id, quantity: c.quantity })),
-      });
-      setConfirmation({
-        order_code: res.order_code,
-        total: res.total,
-        payment_method: res.payment_method,
-        upi_id: res.upi_id,
-        upi_instructions: res.upi_instructions,
-      });
-      clearCart();
-      void refresh();
-    } catch (err) {
-      setError((err as Error).message || "Could not place order.");
-    } finally {
-      setSubmitting(false);
+
+    const orderRef = `CW-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+    const addressLine = [address.trim(), city.trim(), stateName.trim(), pincode.trim()]
+      .filter(Boolean)
+      .join(", ");
+
+    const itemLines = cart.map(
+      ({ product, quantity }) =>
+        `- ${product.name} × ${quantity} = ${formatMoney(symbol, product.price_paise * quantity)}`,
+    );
+
+    const summaryLines = [
+      `New Order — ${siteData.brand.name} (${orderRef})`,
+      "",
+      ...itemLines,
+      "",
+      `Subtotal: ${formatMoney(symbol, subtotalPaise)}`,
+      `Delivery: ${deliveryLabel}`,
+      `Total: ${formatMoney(symbol, totalPaise)}`,
+      `Preferred Payment: ${paymentMethod}`,
+      "",
+      `Name: ${name.trim()}`,
+      `Phone: ${phone.trim()}`,
+      ...(email.trim() ? [`Email: ${email.trim()}`] : []),
+      `Address: ${addressLine}`,
+      ...(notes.trim() ? [`Notes: ${notes.trim()}`] : []),
+    ];
+
+    const summaryText = summaryLines.join("\n");
+    const whatsappUrl = buildWhatsAppUrl(siteData.contactMeta.whatsappNumber, summaryText);
+
+    if (!whatsappUrl) {
+      setError("WhatsApp order number is not configured yet. Please save it in Cauvery Wellness Admin and publish.");
+      return;
     }
+
+    setConfirmation({
+      orderRef,
+      totalFormatted: formatMoney(symbol, totalPaise),
+      paymentMethod,
+      whatsappUrl,
+      summaryText,
+    });
+    setCopied(false);
+    clearCart();
+
+    window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const handleCopySummary = () => {
+    if (!confirmation?.summaryText) return;
+    navigator.clipboard
+      ?.writeText(confirmation.summaryText)
+      .then(() => setCopied(true))
+      .catch(() => {});
   };
 
   return (
@@ -126,23 +167,35 @@ export function CartOrderDrawer() {
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                   </div>
-                  <h3 className="font-serif text-xl font-medium text-emerald-950">Order Received</h3>
+                  <h3 className="font-serif text-xl font-medium text-emerald-950">Order Ready for WhatsApp</h3>
                   <p className="font-mono text-sm font-semibold text-emerald-900">
-                    Order Code: {confirmation.order_code}
+                    Ref: {confirmation.orderRef}
                   </p>
                   <p className="text-sm text-emerald-900">
-                    Total: {symbol}{confirmation.total.toFixed(2)} ({confirmation.payment_method})
+                    Total: {confirmation.totalFormatted} ({confirmation.paymentMethod})
                   </p>
-                  {confirmation.payment_method === "UPI" && confirmation.upi_id && (
-                    <div className="rounded-xl bg-white p-3.5 text-left text-xs text-stone-700">
-                      <p className="font-semibold text-stone-900">UPI ID: {confirmation.upi_id}</p>
-                      {confirmation.upi_instructions && <p className="mt-1">{confirmation.upi_instructions}</p>}
-                    </div>
-                  )}
+                  <p className="text-xs leading-relaxed text-emerald-900/90">
+                    If WhatsApp did not open automatically, tap below to send your order message and confirm delivery.
+                  </p>
+                  <a
+                    href={confirmation.whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex w-full items-center justify-center rounded-full bg-emerald-950 py-2.5 text-sm font-medium text-stone-50 hover:bg-emerald-900"
+                  >
+                    Open WhatsApp Order
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleCopySummary}
+                    className="w-full rounded-full border border-emerald-900/30 bg-white py-2.5 text-sm font-medium text-emerald-950 hover:bg-emerald-100/60"
+                  >
+                    {copied ? "Copied Order Summary" : "Copy Order Summary"}
+                  </button>
                   <button
                     type="button"
                     onClick={closeDrawer}
-                    className="w-full rounded-full bg-emerald-950 py-2.5 text-sm font-medium text-stone-50 hover:bg-emerald-900"
+                    className="w-full rounded-full py-2 text-xs font-medium text-emerald-900 hover:underline"
                   >
                     Done
                   </button>
@@ -161,7 +214,7 @@ export function CartOrderDrawer() {
                         <div className="min-w-0 flex-1">
                           <p className="truncate font-medium text-stone-900">{product.name}</p>
                           <p className="text-xs text-stone-500">
-                            {symbol}{(product.price_paise / 100).toFixed(2)} each
+                            {formatMoney(symbol, product.price_paise)} each
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -199,15 +252,15 @@ export function CartOrderDrawer() {
                   <div className="space-y-1.5 rounded-2xl border border-stone-200 bg-white p-4 text-xs">
                     <div className="flex justify-between text-stone-600">
                       <span>Subtotal</span>
-                      <span>{symbol}{(subtotalPaise / 100).toFixed(2)}</span>
+                      <span>{formatMoney(symbol, subtotalPaise)}</span>
                     </div>
                     <div className="flex justify-between text-stone-600">
                       <span>Delivery</span>
-                      <span>{deliveryPaise === 0 ? "Free" : `${symbol}${(deliveryPaise / 100).toFixed(2)}`}</span>
+                      <span>{deliveryLabel}</span>
                     </div>
                     <div className="flex justify-between border-t border-stone-200 pt-2 text-sm font-semibold text-stone-900">
                       <span>Total</span>
-                      <span>{symbol}{(totalPaise / 100).toFixed(2)}</span>
+                      <span>{formatMoney(symbol, totalPaise)}</span>
                     </div>
                   </div>
 
@@ -252,10 +305,9 @@ export function CartOrderDrawer() {
                 <button
                   type="submit"
                   form="cw-checkout-form"
-                  disabled={submitting}
-                  className="w-full rounded-full bg-emerald-950 py-3 text-sm font-medium text-stone-50 transition hover:bg-emerald-900 disabled:opacity-50"
+                  className="w-full rounded-full bg-emerald-950 py-3 text-sm font-medium text-stone-50 transition hover:bg-emerald-900"
                 >
-                  {submitting ? "Placing Order..." : `Place Order (${symbol}${(totalPaise / 100).toFixed(2)})`}
+                  Order on WhatsApp ({formatMoney(symbol, totalPaise)})
                 </button>
               </div>
             )}

@@ -54,6 +54,7 @@ export interface LiveSettings {
   announcementTextColor: string;
   pauseOrders: boolean;
   pauseOrdersMessage: string;
+  orderNote?: string;
   currencySymbol: string;
   currencyCode: string;
   deliveryFeePaise: number;
@@ -167,9 +168,95 @@ export interface LiveMergedSiteData extends Omit<SiteData, "offerings"> {
   inquirySuccessMessage?: string;
 }
 
-export const API_BASE = (
-  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || ""
-).replace(/\/+$/, "");
+interface RawStorefrontProduct {
+  id?: unknown;
+  name?: unknown;
+  category?: unknown;
+  price?: unknown;
+  inStock?: unknown;
+  stockQty?: unknown;
+  summary?: unknown;
+  imageUrl?: unknown;
+}
+
+interface RawStorefrontJson {
+  updatedAt?: unknown;
+  whatsappNumber?: unknown;
+  phone?: unknown;
+  email?: unknown;
+  orderNote?: unknown;
+  announcement?: {
+    enabled?: unknown;
+    text?: unknown;
+    link?: unknown;
+  };
+  products?: RawStorefrontProduct[];
+}
+
+const RAW_BASE = (import.meta as unknown as { env?: Record<string, string> }).env?.BASE_URL || "./";
+const NORMALIZED_BASE = RAW_BASE.endsWith("/") ? RAW_BASE : `${RAW_BASE}/`;
+const STOREFRONT_JSON_URL = `${NORMALIZED_BASE}data/storefront.json`;
+
+function sanitizeDigits(raw?: string): string {
+  return (raw || "").replace(/[^\d]/g, "");
+}
+
+function formatPhoneDisplay(digits: string): string {
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`;
+  }
+  return digits ? `+${digits}` : "";
+}
+
+function safeUrl(raw?: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+  if (
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("./") ||
+    !trimmed.includes(":")
+  ) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? trimmed : "";
+  } catch {
+    return "";
+  }
+}
+
+function slugify(value: string, fallbackIndex: number): string {
+  const slug = value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/[\s_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return slug || `item-${fallbackIndex + 1}`;
+}
+
+function stableNumericId(input: string, fallbackIndex: number, usedIds: Set<number>): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  let numericId = (hash >>> 0) || fallbackIndex + 1;
+  while (usedIds.has(numericId)) {
+    numericId += 1;
+  }
+  usedIds.add(numericId);
+  return numericId;
+}
+
+export function buildWhatsAppUrl(phoneNumber: string, text: string): string {
+  const digitsOnly = sanitizeDigits(phoneNumber);
+  if (!digitsOnly) return "";
+  return `https://wa.me/${digitsOnly}?text=${encodeURIComponent(text)}`;
+}
 
 export function applyThemeTokens(theme?: Partial<LiveTheme>): void {
   if (!theme) return;
@@ -215,20 +302,153 @@ export function applySeoAndFavicon(seo?: Partial<LiveSeo>, faviconUrl?: string):
   }
 }
 
+function convertStorefrontJsonToPayload(raw: RawStorefrontJson): LiveSitePayload {
+  const whatsappNumber = typeof raw.whatsappNumber === "string" ? sanitizeDigits(raw.whatsappNumber) : "";
+  const phone = typeof raw.phone === "string" ? raw.phone.trim() : "";
+  const email = typeof raw.email === "string" ? raw.email.trim() : "";
+  const orderNote = typeof raw.orderNote === "string" ? raw.orderNote.trim() : "";
+
+  const ann: NonNullable<RawStorefrontJson["announcement"]> = raw.announcement && typeof raw.announcement === "object" ? raw.announcement : {};
+  const announcementText = typeof ann.text === "string" ? ann.text.trim() : "";
+  const announcementEnabled = Boolean(ann.enabled) && Boolean(announcementText);
+  const announcementLink = typeof ann.link === "string" ? safeUrl(ann.link) : "";
+
+  const categoryMap = new Map<string, LiveCategory>();
+  const usedIds = new Set<number>();
+  const rawProducts = Array.isArray(raw.products) ? raw.products : [];
+
+  const products: LiveProduct[] = rawProducts
+    .filter((entry): entry is RawStorefrontProduct => Boolean(entry && typeof entry === "object"))
+    .map((item, idx) => {
+      const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : `Product ${idx + 1}`;
+      const categoryName =
+        typeof item.category === "string" && item.category.trim() ? item.category.trim() : "Wellness";
+      const categorySlug = slugify(categoryName, idx);
+
+      if (!categoryMap.has(categorySlug)) {
+        categoryMap.set(categorySlug, {
+          id: categoryMap.size + 1,
+          name: categoryName,
+          slug: categorySlug,
+          description: "",
+          sort_order: categoryMap.size,
+          is_visible: true,
+        });
+      }
+
+      const categoryEntry = categoryMap.get(categorySlug)!;
+      const slug =
+        typeof item.id === "string" && item.id.trim() ? item.id.trim() : slugify(name, idx);
+      const priceNum = Number(item.price);
+      const price = Number.isFinite(priceNum) ? Math.max(0, priceNum) : 0;
+      const pricePaise = Math.round(price * 100);
+      const qtyNum = Number(item.stockQty);
+      const stockQty = Number.isFinite(qtyNum) ? Math.max(0, Math.floor(qtyNum)) : 0;
+      const inStock = Boolean(item.inStock) && stockQty > 0;
+      const summary = typeof item.summary === "string" ? item.summary.trim() : "";
+      const imageUrl = typeof item.imageUrl === "string" ? safeUrl(item.imageUrl) : "";
+
+      return {
+        id: stableNumericId(slug, idx, usedIds),
+        sku: null,
+        slug,
+        category_id: categoryEntry.id,
+        category_name: categoryName,
+        category_slug: categorySlug,
+        name,
+        short_summary: summary,
+        description: summary,
+        benefits: [],
+        price_paise: pricePaise,
+        price,
+        compare_at_paise: null,
+        compare_at_price: null,
+        images: imageUrl ? [{ url: imageUrl, alt: name }] : [],
+        badge: "",
+        is_featured: false,
+        is_published: true,
+        stock_qty: stockQty,
+        low_stock_threshold: 5,
+        in_stock: inStock,
+        available: inStock,
+      };
+    });
+
+  return {
+    generatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(),
+    brand: { name: "", tagline: "", logoUrl: "", faviconUrl: "", instagramUrl: "" },
+    settings: {
+      announcementEnabled,
+      announcementText,
+      announcementLink,
+      announcementBg: "#065f46",
+      announcementTextColor: "#ffffff",
+      pauseOrders: false,
+      pauseOrdersMessage: "",
+      orderNote,
+      currencySymbol: "₹",
+      currencyCode: "INR",
+      deliveryFeePaise: 0,
+      freeDeliveryThresholdPaise: 0,
+      codEnabled: true,
+      upiEnabled: true,
+      upiId: "",
+      upiInstructions: "",
+      paymentNote: "",
+    },
+    theme: { primary: "", secondary: "", accent: "", background: "", surface: "", text: "" },
+    seo: { title: "", description: "", canonicalUrl: "", ogTitle: "", ogDescription: "", ogImage: "" },
+    navbar: { links: [], ctaLabel: "", ctaHref: "" },
+    hero: {
+      badge: "",
+      headline: "",
+      subheadline: "",
+      primaryCtaLabel: "",
+      primaryCtaHref: "",
+      secondaryCtaLabel: "",
+      secondaryCtaHref: "",
+      imageUrl: "",
+      overlayOpacity: 0.55,
+    },
+    about: { title: "", paragraphs: [], imageUrl: "" },
+    trust_indicators: { items: [] },
+    process: { title: "", subtitle: "", steps: [] },
+    testimonials: { title: "", subtitle: "", items: [] },
+    instagram: { heading: "", handle: "", profileUrl: "", buttonText: "", posts: [] },
+    contact: {
+      title: "",
+      subtitle: "",
+      phone,
+      whatsappNumber,
+      whatsappDefaultMessage: "",
+      email,
+      address: "",
+      mapEmbedUrl: "",
+      mapCoordinates: "",
+      hours: [],
+      socials: [],
+      inquiryHeading: "",
+      inquiryTopics: [],
+      inquirySuccessMessage: "",
+    },
+    footer: { description: "", columns: [], legalText: "", copyrightText: "" },
+    categories: Array.from(categoryMap.values()),
+    products,
+  };
+}
+
 export async function fetchLiveSite(timeoutMs = 5000): Promise<LiveSitePayload | null> {
-  if (!API_BASE) return null;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${API_BASE}/api/site`, {
+    const res = await fetch(`${STOREFRONT_JSON_URL}?t=${Date.now()}`, {
       signal: controller.signal,
       cache: "no-store",
     });
     if (!res.ok) return null;
-    const payload = (await res.json()) as LiveSitePayload;
-    applyThemeTokens(payload.theme);
-    applySeoAndFavicon(payload.seo, payload.brand?.faviconUrl);
-    return payload;
+    const raw = (await res.json()) as RawStorefrontJson;
+    if (!raw || typeof raw !== "object") return null;
+    return convertStorefrontJsonToPayload(raw);
   } catch {
     return null;
   } finally {
@@ -256,11 +476,16 @@ export function mergeLiveOntoLocalSiteData(local: SiteData, live: LiveSitePayloa
           const fallbackItem = local.offerings.items.find((x) => x.id === p.slug);
           return {
             id: p.slug,
-            category: p.category_name || "General",
+            category: p.category_name || "Wellness",
             title: p.name,
-            shortDescription: p.short_summary,
-            fullDescription: p.description,
-            price: p.price_paise > 0 ? `${currency}${(p.price_paise / 100).toLocaleString("en-IN")}` : undefined,
+            shortDescription: p.short_summary || fallbackItem?.shortDescription || "",
+            fullDescription: fallbackItem?.fullDescription || p.description || p.short_summary || p.name,
+            price:
+              p.price_paise > 0
+                ? `${currency}${(p.price_paise / 100).toLocaleString("en-IN", {
+                    maximumFractionDigits: p.price_paise % 100 === 0 ? 0 : 2,
+                  })}`
+                : undefined,
             durationOrSize: p.badge || fallbackItem?.durationOrSize,
             image: {
               src: p.images?.[0]?.url || fallbackItem?.image.src || "images/product-placeholder.svg",
@@ -279,41 +504,53 @@ export function mergeLiveOntoLocalSiteData(local: SiteData, live: LiveSitePayloa
         })
       : local.offerings.items;
 
-  const mappedSocials: SocialLink[] =
-    live.contact?.socials?.length
-      ? live.contact.socials.map((s) => ({
-          platform: mapSocialPlatform(s.platform),
-          label: s.platform,
-          href: s.url,
-        }))
-      : local.footer.socialLinks;
+  const cleanWhatsapp =
+    sanitizeDigits(live.contact?.whatsappNumber) || sanitizeDigits(local.contactMeta.whatsappNumber);
+  const phoneDisplay =
+    live.contact?.phone || (cleanWhatsapp ? formatPhoneDisplay(cleanWhatsapp) : local.contactMeta.phoneDisplay);
+  const phoneHref = live.contact?.phone
+    ? `tel:${live.contact.phone.replace(/[^\d+]/g, "")}`
+    : cleanWhatsapp
+      ? `tel:+${cleanWhatsapp}`
+      : local.contactMeta.phoneHref;
+
+  const baseSocials: SocialLink[] = live.contact?.socials?.length
+    ? live.contact.socials.map((s) => ({
+        platform: mapSocialPlatform(s.platform),
+        label: s.platform,
+        href: s.url,
+      }))
+    : local.footer.socialLinks;
+
+  const mappedSocials: SocialLink[] = baseSocials.map((social) =>
+    social.platform === "whatsapp" && cleanWhatsapp
+      ? { ...social, href: `https://wa.me/${cleanWhatsapp}` }
+      : social,
+  );
 
   return {
     ...local,
     brand: {
       ...local.brand,
       name: live.brand?.name || local.brand.name,
-      tagline: live.brand?.tagline ?? local.brand.tagline,
+      tagline: live.brand?.tagline || local.brand.tagline,
       ...(live.brand?.logoUrl
         ? { logoMark: { src: live.brand.logoUrl, alt: live.brand.name || local.brand.name } }
         : {}),
     },
     contactMeta: {
       ...local.contactMeta,
-      whatsappNumber: live.contact?.whatsappNumber || local.contactMeta.whatsappNumber,
-      phoneDisplay: live.contact?.phone || local.contactMeta.phoneDisplay,
-      phoneHref: live.contact?.phone
-        ? `tel:${live.contact.phone.replace(/[^\d+]/g, "")}`
-        : local.contactMeta.phoneHref,
+      whatsappNumber: cleanWhatsapp,
+      phoneDisplay,
+      phoneHref,
       email: live.contact?.email || local.contactMeta.email,
       instagramHandle: live.instagram?.handle || local.contactMeta.instagramHandle,
       instagramUrl: live.brand?.instagramUrl || live.instagram?.profileUrl || local.contactMeta.instagramUrl,
     },
     navigation: {
-      links:
-        live.navbar?.links?.length
-          ? live.navbar.links.filter((l) => l.isVisible).map(({ label, href }) => ({ label, href }))
-          : local.navigation.links,
+      links: live.navbar?.links?.length
+        ? live.navbar.links.filter((l) => l.isVisible).map(({ label, href }) => ({ label, href }))
+        : local.navigation.links,
       cta: {
         label: live.navbar?.ctaLabel || local.navigation.cta.label,
         href: live.navbar?.ctaHref || local.navigation.cta.href,
@@ -321,9 +558,9 @@ export function mergeLiveOntoLocalSiteData(local: SiteData, live: LiveSitePayloa
     },
     hero: {
       ...local.hero,
-      eyebrow: live.hero?.badge ?? local.hero.eyebrow,
+      eyebrow: live.hero?.badge || local.hero.eyebrow,
       headline: live.hero?.headline || local.hero.headline,
-      subheadline: live.hero?.subheadline ?? local.hero.subheadline,
+      subheadline: live.hero?.subheadline || local.hero.subheadline,
       primaryCta: {
         label: live.hero?.primaryCtaLabel || local.hero.primaryCta.label,
         href: live.hero?.primaryCtaHref || local.hero.primaryCta.href,
@@ -350,17 +587,16 @@ export function mergeLiveOntoLocalSiteData(local: SiteData, live: LiveSitePayloa
       secondaryImage: live.about?.secondaryImageUrl
         ? { src: live.about.secondaryImageUrl, alt: local.about.secondaryImage.alt }
         : local.about.secondaryImage,
-      trustIndicators:
-        live.trust_indicators?.items?.length
-          ? live.trust_indicators.items.map((it) => {
-              const fb = local.about.trustIndicators.find((x) => x.label === it.label);
-              return {
-                value: it.value,
-                label: it.label,
-                description: it.description || fb?.description || "",
-              };
-            })
-          : local.about.trustIndicators,
+      trustIndicators: live.trust_indicators?.items?.length
+        ? live.trust_indicators.items.map((it) => {
+            const fb = local.about.trustIndicators.find((x) => x.label === it.label);
+            return {
+              value: it.value,
+              label: it.label,
+              description: it.description || fb?.description || "",
+            };
+          })
+        : local.about.trustIndicators,
     },
     offerings: {
       ...local.offerings,
@@ -370,69 +606,65 @@ export function mergeLiveOntoLocalSiteData(local: SiteData, live: LiveSitePayloa
       ...local.experience,
       headline: live.process?.title || local.experience.headline,
       subheadline: live.process?.subtitle || local.experience.subheadline,
-      steps:
-        live.process?.steps?.length
-          ? live.process.steps
-              .filter((s) => s.isVisible)
-              .map((s) => ({
-                stepNumber: s.number,
-                title: s.title,
-                description: s.description,
-                detail: s.icon || "",
-              }))
-          : local.experience.steps,
+      steps: live.process?.steps?.length
+        ? live.process.steps
+            .filter((s) => s.isVisible)
+            .map((s) => ({
+              stepNumber: s.number,
+              title: s.title,
+              description: s.description,
+              detail: s.icon || "",
+            }))
+        : local.experience.steps,
     },
     testimonials: {
       ...local.testimonials,
       headline: live.testimonials?.title || local.testimonials.headline,
       subheadline: live.testimonials?.subtitle || local.testimonials.subheadline,
-      items:
-        live.testimonials?.items?.length
-          ? live.testimonials.items
-              .filter((t) => t.isVisible)
-              .map((t) => ({
-                id: t.id,
-                quote: t.quote,
-                author: t.name,
-                location: t.role,
-                offering: t.offering || "Verified Client",
-                rating: t.rating,
-              }))
-          : local.testimonials.items,
+      items: live.testimonials?.items?.length
+        ? live.testimonials.items
+            .filter((t) => t.isVisible)
+            .map((t) => ({
+              id: t.id,
+              quote: t.quote,
+              author: t.name,
+              location: t.role,
+              offering: t.offering || "Verified Client",
+              rating: t.rating,
+            }))
+        : local.testimonials.items,
     },
     instagram: {
       ...local.instagram,
       headline: live.instagram?.heading || local.instagram.headline,
       subheadline: live.instagram?.subtitle || local.instagram.subheadline,
       ctaLabel: live.instagram?.buttonText || local.instagram.ctaLabel,
-      posts:
-        live.instagram?.posts?.length
-          ? live.instagram.posts.map((post) => ({
-              id: post.id,
-              image: { src: post.imageUrl, alt: post.caption || "Cauvery Wellness post" },
-              caption: post.caption,
-              href: post.postUrl,
-            }))
-          : local.instagram.posts,
+      posts: live.instagram?.posts?.length
+        ? live.instagram.posts.map((post) => ({
+            id: post.id,
+            image: { src: post.imageUrl, alt: post.caption || "Cauvery Wellness post" },
+            caption: post.caption,
+            href: post.postUrl,
+          }))
+        : local.instagram.posts,
     },
     contact: {
       ...local.contact,
       headline: live.contact?.title || local.contact.headline,
       subheadline: live.contact?.subtitle || local.contact.subheadline,
       address: live.contact?.address || local.contact.address,
-      mapEmbedUrl: live.contact?.mapEmbedUrl ?? local.contact.mapEmbedUrl,
+      mapEmbedUrl: live.contact?.mapEmbedUrl || local.contact.mapEmbedUrl,
       mapExternalUrl: live.contact?.mapExternalUrl || local.contact.mapExternalUrl,
       generalInquiryOption: live.contact?.inquiryTopics?.[0] || local.contact.generalInquiryOption,
-      businessHours:
-        live.contact?.hours?.length
-          ? live.contact.hours.map((h) => ({
-              days: h.day,
-              hours: h.closed ? "Closed" : [h.open, h.close].filter(Boolean).join(" – "),
-            }))
-          : local.contact.businessHours,
+      businessHours: live.contact?.hours?.length
+        ? live.contact.hours.map((h) => ({
+            days: h.day,
+            hours: h.closed ? "Closed" : [h.open, h.close].filter(Boolean).join(" – "),
+          }))
+        : local.contact.businessHours,
     },
-    inquiryHeading: live.contact?.inquiryHeading,
-    inquirySuccessMessage: live.contact?.inquirySuccessMessage,
+    inquiryHeading: live.contact?.inquiryHeading || undefined,
+    inquirySuccessMessage: live.contact?.inquirySuccessMessage || undefined,
     footer: {
       ...local.footer,
       description: live.footer?.description || local.footer.description,
@@ -444,61 +676,4 @@ export function mergeLiveOntoLocalSiteData(local: SiteData, live: LiveSitePayloa
         : local.footer.copyrightHolder,
     },
   };
-}
-
-export interface SubmitOrderInput {
-  customer_name: string;
-  customer_email?: string;
-  customer_phone: string;
-  shipping_address: string;
-  city?: string;
-  state?: string;
-  pincode?: string;
-  payment_method: "COD" | "UPI";
-  customer_notes?: string;
-  items: Array<{ product_id?: number; slug?: string; quantity: number }>;
-  website?: string;
-}
-
-export async function submitOrderToApi(payload: SubmitOrderInput) {
-  if (!API_BASE) {
-    throw new Error("Live ordering backend is not configured (VITE_API_BASE_URL missing).");
-  }
-  const res = await fetch(`${API_BASE}/api/orders`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Order failed (${res.status})`);
-  return body as {
-    ok: boolean;
-    order_code: string;
-    subtotal_paise: number;
-    delivery_fee_paise: number;
-    total_paise: number;
-    total: number;
-    payment_method: "COD" | "UPI";
-    upi_id?: string;
-    upi_instructions?: string;
-  };
-}
-
-export async function submitInquiryToApi(payload: {
-  name: string;
-  email?: string;
-  phone?: string;
-  topic?: string;
-  message: string;
-  website?: string;
-}) {
-  if (!API_BASE) throw new Error("Inquiry API is not configured.");
-  const res = await fetch(`${API_BASE}/api/inquiries`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Inquiry failed (${res.status})`);
-  return body as { ok: boolean; id: number };
 }
