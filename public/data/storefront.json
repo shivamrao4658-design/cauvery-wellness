@@ -1,8 +1,9 @@
 {
-  "updatedAt": "2026-12-23T07:30:00Z",
+  "updatedAt": "2026-12-23T09:05:17.695Z",
   "announcement": {
-    "enabled": false,
-    "text": ""
+    "enabled": true,
+    "text": "",
+    "link": ""
   },
   "products": [
     {
@@ -15,5 +16,7 @@
       "summary": "Short description",
       "imageUrl": ""
     }
-  ]
+  ],
+  "whatsappNumber": "919123782664",
+  "orderNote": ""
 }
